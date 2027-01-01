@@ -1,0 +1,65 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nufold"
+version = "1.0.0"
+description = "Your vision. Your reality. Unfolding."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115.12,<0.116",
+    "flet[cli,desktop,web]>=0.86,<0.87",
+    "flet-audio>=0.86.5,<0.87",
+    "flet-audio-recorder>=0.86.5,<0.87",
+    "flet-camera>=0.86.5,<0.87",
+    "flet-permission-handler>=0.86.5,<0.87",
+    "pillow>=10.4,<13.0",
+    "python-multipart>=0.0.20,<1.0",
+    "pyyaml>=6.0,<7.0",
+    "supabase>=2.10,<3.0",
+    "uvicorn[standard]>=0.34,<1.0",
+]
+
+[project.optional-dependencies]
+dev = ["httpx>=0.28,<1.0", "pytest>=8.3,<9.0"]
+cutout = ["rembg>=2.0.60,<3.0"]
+notifications = ["firebase-admin>=6.5,<8.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["nufold"]
+
+[tool.flet]
+org = "com.nufold"
+product = "Nufold"
+company = "Nufold"
+copyright = "Copyright (c) 2026 Nufold"
+
+[tool.flet.app]
+path = "nufold"
+
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true
+"android.permission.ACCESS_NETWORK_STATE" = true
+"android.permission.CAMERA" = true
+"android.permission.READ_MEDIA_IMAGES" = true
+"android.permission.READ_EXTERNAL_STORAGE" = true
+"android.permission.WRITE_EXTERNAL_STORAGE" = true
+"android.permission.RECORD_AUDIO" = true
+"android.permission.READ_CALENDAR" = true
+"android.permission.WRITE_CALENDAR" = true
+"android.permission.POST_NOTIFICATIONS" = true
+"android.permission.SCHEDULE_EXACT_ALARM" = true
+
+[tool.flet.ios.info]
+NSCameraUsageDescription = "Take photos to add to your vision boards."
+NSPhotoLibraryUsageDescription = "Choose photos to add to your vision boards."
+NSPhotoLibraryAddUsageDescription = "Save exported vision boards to your photo library."
+NSMicrophoneUsageDescription = "Record voice affirmations for your vision boards."
+NSCalendarsUsageDescription = "Sync goal dates and habit reminders with your calendar."
+NSUserNotificationsUsageDescription = "Receive affirmation, habit, and goal reminders."
+UIFileSharingEnabled = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,22 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run Nufold Web",
+			"type": "shell",
+			"command": "flet",
+			"args": [
+				"run",
+				"--web",
+				"--host",
+				"0.0.0.0",
+				"--port",
+				"8550",
+				"."
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

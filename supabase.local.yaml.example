@@ -1,0 +1,10 @@
+# Copy this file to supabase.local.yaml. The local file is git-ignored.
+# Use a Supabase Auth access token, not the PostgreSQL database password.
+supabase:
+  url: ""
+  anon_key: ""
+  access_token: ""
+  user_id: ""
+
+api:
+  base_url: "http://127.0.0.1:8000"

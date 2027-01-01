@@ -1,0 +1,131 @@
+Logic & Functional Specification: Nufold v1.0 (logicPRDv1.0)
+
+
+1. System Architecture & State Pattern
+
+• Pattern: Unidirectional Reactive State (AppState singleton in app/state/app_state.py) with observer callbacks (subscribe(listener_fn)).
+• Persistence Strategy: Optimistic UI updates (instant local state mutation) paired with debounced (500ms) async writes to Supabase PostgreSQL/Storage, plus an automatic in-memory/local JSON fallback when offline or unconfigured.
+• Core Linking Keys: Every object is tied together via aspect_id (1–8) and optional foreign keys (board_element_id, goal_id, bucket_item_id) so mutations in one tab automatically propagate across all other tabs.
+
+2. End-to-End Business Logic Flows
+
+
+Flow 1: Onboarding & The 8 Aspects of Life (AspectScoreEngine)
+
+• Trigger: User signs in or launches offline mode -> seeds the 8 canonical LifeAspect records:
+	1. Career & Work (#3B82F6)
+	2. Finance & Wealth (#10B981)
+	3. Health & Fitness (#EF4444)
+	4. Relationships & Love (#EC4899)
+	5. Personal Growth & Learning (#8B5CF6)
+	6. Mindfulness & Spirituality (#6366F1)
+	7. Fun, Travel & Adventure (#F59E0B)
+	8. Environment & Lifestyle (#14B8A6)
+• Wheel of Life Score Formula (0–100 per Aspect):
+\(\text{AspectScore}=(0.40\times \text{AvgGoalProgress})+(0.40\times \text{HabitConsistency}_{30d})+(0.20\times \text{ManifestationRatio})\)
+	• AvgGoalProgress: Mean progress_pct of all active goals under aspect_id (defaults to 0 if none).
+	• HabitConsistency_30d: (completed_logs / scheduled_logs) over the trailing 30 days for habits under aspect_id.
+	• ManifestationRatio: (manifested_items / total_items) * 100 across linked vision cards and bucket list items.
+• Reactive Rule: Any change to a milestone, habit log, or bucket item triggers recalculate_aspect_scores() and updates the Radar/Bar Chart UI immediately.
+
+Flow 2: Vision Board Canvas & Asset Ingestion (CanvasEngine)
+
+• Asset Ingestion Pipeline:
+	1. Source Selection: Camera (FilePicker), Gallery (FilePicker), Local File, or Third-Party Import (Pinterest/Instagram/Canva).
+	2. Pre-Processing: Client resizes image to max 1600px on longest edge (preserving aspect ratio) -> uploads to Supabase Storage bucket user-assets/{user_id}/{uuid}.png.
+	3. Element Creation: Instantiates BoardElement:
+		• id: UUID
+		• aspect_id: Currently selected filter (defaults to 1 if viewing Master Board)
+		• x: 50.0, y: 80.0, width: 160.0, height: 160.0, rotation: 0.0, scale: 1.0
+		• z_index: max(existing_z_indexes, default=0) + 1
+		• is_manifested: False
+• Gesture & Layering Logic:
+	• Drag (on_pan_update): el.x = clamp(el.x + e.delta_x, 0, canvas_w - el.width); el.y = clamp(el.y + e.delta_y, 0, canvas_h - el.height).
+	• Tap / Select: Brings element to front (el.z_index = max_z + 1) and opens the Card Inspector Bottom Sheet with:
+		• Scale slider (0.5x to 2.5x) & Rotation slider (-45° to +45°).
+		• Aspect tag selector (1–8).
+		• "Record Voice Affirmation" button.
+		• "Turn into Actionable Goal" button.
+		• "Delete Card" button.
+• Aspect Filter Rule: Selecting "All (Master Board)" renders all BoardElement items; selecting a specific aspect filters elements where el.aspect_id == selected_aspect_id.
+
+Flow 3: Voice Affirmation Pinning (AudioFlow)
+
+• Trigger: User taps "Record Affirmation" on a BoardElement.
+• Execution:
+	1. PermissionManager.request("microphone") checks/prompts runtime permission.
+	2. ft.AudioRecorder starts recording (max_duration = 60s).
+	3. On stop: uploads audio file to user-audio/{user_id}/{element_id}.m4a -> sets el.voice_note_url = public_url.
+	4. Canvas renders a pulsing microphone badge on the top-right corner of that card; tapping the badge plays/pauses audio via ft.Audio.
+
+Flow 4: Third-Party Integrations (IntegrationEngine)
+
+• Pinterest (OAuth 2.0 + API v5):
+	1. User taps "Connect Pinterest" -> opens FastAPI /auth/pinterest/login -> exchanges code for access_token -> stores in users.connected_oauth["pinterest"].
+	2. App calls GET /integrations/pinterest/pins -> renders grid -> tapping any pin downloads image to Supabase Storage and injects a new BoardElement onto the canvas.
+• Instagram (Graph API + Native Share Sheet):
+	1. Creator/Business OAuth: Fetches user media grid via /integrations/instagram/media for one-tap board import.
+	2. Universal Share Target (All Users): App listens to incoming share intents (ft.Page.on_route_change / native share payload). When a user shares an image/URL from Instagram to Nufold, it auto-opens a modal: "Select Life Aspect -> Add to Vision Board".
+	3. Story Export: Calls FastAPI POST /export/render with width=1080, height=1920, watermark=True and invokes native share sheet.
+• Canva (Canva Connect API):
+	1. OAuth connection stored in users.connected_oauth["canva"].
+	2. Fetches user designs -> imports selected design as high-res PNG onto canvas and stores canva_design_id on BoardElement.
+	3. Tapping "Edit in Canva" opens Canva deep link; returning to Nufold triggers POST /integrations/canva/sync/{design_id} to refresh the card image in-place.
+
+Flow 5: Goal Tracker & Bucket List Synchronization (ManifestationEngine)
+
+• Vision Card -> Goal Conversion:
+	• Tapping "Turn into Goal" creates a Goal record with board_element_id = el.id, aspect_id = el.aspect_id, title = el.caption or "New Goal", progress_pct = 0, status = "In Progress".
+• Milestone Auto-Progress Formula:
+	• Whenever a GoalMilestone checkbox is toggled:
+\(\text{progress\_pct}=\text{round}\left(\frac{\text{count(completed\ milestones)}}{\text{count(total\ milestones)}}\times 100\right)\)
+	• Completion Trigger (progress_pct == 100):
+		1. Sets goal.status = "Manifested".
+		2. Looks up linked BoardElement (board_element_id) and sets el.is_manifested = True -> displays golden "✨ MANIFESTED" ribbon on the Vision Board card.
+		3. Recalculates AspectScore.
+• Bucket List Logic:
+	• Pin to Board: Tapping "Pin to Vision Board" on a BucketItem creates a BoardElement with bucket_item_id = item.id and image_url = item.image_url.
+	• Mark Manifested: Tapping "Complete / Manifested" sets item.is_manifested = True, item.manifested_date = today(), stamps any linked BoardElement as manifested, and increments the Life Aspect's ManifestationRatio.
+
+Flow 6: Multi-View Habit Tracker & Calendar Aggregator (HabitCalendarEngine)
+
+• Habit Creation & Linking:
+	• User creates a Habit linked to aspect_id (and optionally goal_id) with frequency_type (daily, weekly_target, specific_days) and reminder_time.
+• Check-In & Streak Algorithm (toggle_habit_log(habit_id, date)):
+	1. Toggles HabitLog(habit_id, log_date=date, completed=True/False).
+	2. Streak Calculation: Iterates backward from today (or yesterday if today is not yet logged):
+		• Increments current_streak for each consecutive scheduled day with completed == True (allowing up to 1 missed "grace day" per 7-day window without resetting streak).
+	3. Goal Boost (Optional): If linked to a Goal with no manual milestones, habit completion increments goal progress proportionally toward target count.
+• 4 Calendar View Aggregations:
+	1. Daily View (selected_date): Filters habits scheduled for selected_date.weekday(), lists Goal milestones due on selected_date, and pins a "Play Morning Affirmations" audio bar at the top.
+	2. Weekly View (week_start to week_start + 6d): Builds a Habit x 7-Day boolean matrix showing checkmarks, missed days, and weekly completion percentage (completed / total_scheduled).
+	3. Monthly View (year, month): Computes daily score \(S_d = \frac{\text{completed}_d}{\text{scheduled}_d}\) for each calendar day:
+		• \(S_d = 0\): Neutral surface
+		• \(0 < S_d < 0.5\): Light tint
+		• \(0.5 \le S_d < 1.0\): Medium accent tint
+		• \(S_d = 1.0\): Full vibrant accent + gold dot if a Goal/Bucket milestone falls on that date.
+	4. Yearly View (year — "Year in Pixels"): Generates a 53 columns x 7 rows grid (Jan 1 – Dec 31). Each cell is colored by the dominant aspect_id completed on that day, with opacity scaled by \(S_{d}\).
+• Device Calendar & Notification Sync:
+	• Calendar Export: GET /calendar/export.ics?user_id=... generates an RFC-5545 .ics feed containing all Goal.target_date, GoalMilestone.due_date, and BucketItem.target_year events, plus native WRITE_CALENDAR event creation on Android/iOS.
+	• Notifications: FastAPI cron scheduler checks Habit.reminder_time and Goal.target_date - 7d / -1d, dispatching payloads via firebase-admin to users.fcm_token.
+
+3. Just-in-Time (JIT) Permission State Machine
+
+Every hardware/OS permission follows a strict 3-state flow (UNKNOWN -> PROMPTED -> GRANTED | DENIED):
+1. Camera (CAMERA): Requested only when user taps "Take Photo" inside Add Element modal.
+2. Gallery (READ_MEDIA_IMAGES / NSPhotoLibraryUsageDescription): Requested only when user taps "Choose from Gallery".
+3. Storage (WRITE_EXTERNAL_STORAGE / Scoped Storage): Requested only when user taps "Save 4K Wallpaper" or "Export Backup".
+4. Microphone (RECORD_AUDIO): Requested only when user taps "Record Affirmation" on a card.
+5. Calendar (READ_CALENDAR, WRITE_CALENDAR): Requested only when user toggles "Sync to Device Calendar" on a Goal/Milestone.
+6. Notifications (POST_NOTIFICATIONS): Requested after user saves their first Habit reminder or Goal target date.
+• Fallback Guarantee: If any permission returns DENIED, show a non-blocking snackbar explaining the feature impact with a "Settings" shortcut—never crash or block other tabs.
+
+4. 4K Wallpaper & Story Render Engine (backend/renderer.py)
+
+• Input Payload (POST /export/render): { "board_id": "uuid", "preset": "lockscreen_9_16 | ig_story | desktop_16_9", "show_manifested_badges": true }
+• Render Pipeline (Pillow):
+	1. Create base RGBA canvas at target resolution (e.g., 2160 x 3840 for 4K 9:16 lockscreen) filled with board.background_hex.
+	2. Sort canvas_json elements ascending by z_index.
+	3. For each element: fetch image -> apply rembg cutout if is_sticker=True -> resize by scale -> rotate by -rotation (expand=True, Resampling.BICUBIC) -> composite onto base canvas at scaled (x, y) coordinates.
+	4. Render text affirmations using bundled .ttf fonts and overlay "✨ MANIFESTED" badges where is_manifested=True.
+	5. Stamp subtle "Nufold" watermark in bottom corner -> return PNG stream (image/png).
